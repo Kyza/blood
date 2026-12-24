@@ -54,11 +54,10 @@ priv fn emit_glue_sym_local(assembly: compiler.ShardAssembly, pin: GlueLocalPin,
 
 /// The glue keys that stay inline, closed over glue that reaches them: a hoisted body never names
 /// a `linkonce_odr` copy its own shard may drop. `keep_local_thunks` controls whether
-/// `GlueLocalPin.LocalThunk` (`alwaysinline`
-/// `qfnthunk_*` closure thunks targeting shard-defined `Hidden` callees) and
-/// `GlueLocalPin.InlineGlue` (`_drain` or `alwaysinline` glue targeting shard-defined
-/// `AvailableExternally` callees) stay inline; `false` forces `GlueLocalPin.InternalOnly` for all
-/// glue. Computes the transitive closure in `O(G + E)` via a
+/// `GlueLocalPin.LocalThunk` (`alwaysinline` `qfnthunk_*` closure thunks targeting shard-defined
+/// `Hidden` callees) and `GlueLocalPin.InlineGlue` (`_drain` or `alwaysinline` glue targeting
+/// shard-defined `AvailableExternally` callees) stay inline; `false` forces
+/// `GlueLocalPin.InternalOnly` for all glue. Computes the transitive closure in `O(G + E)` via a
 /// reverse-edge worklist, skipping reverse-graph allocation when zero or all glue bodies are
 /// directly pinned.
 priv fn emit_glue_inline_keys(assembly: compiler.ShardAssembly, keep_local_thunks: bool) -> Set<str> {

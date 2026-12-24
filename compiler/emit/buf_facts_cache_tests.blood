@@ -72,7 +72,7 @@ priv fn bfct_read_poison(seed_cache: str, scratch_dir: str, marker: blood.Hash) 
         facts: LeafBufFacts { sensitive: [marker] },
     }
     let out_path = "$scratch_dir/poison.v1"
-    assert emit_buf_facts_write(scratch_dir, out_path.clone(), poisoned)
+    assert emit_buf_facts_write(scratch_dir, out_path, poisoned)
     obj_receipt_read_bounded(out_path, BUF_FACTS_MAX_BYTES) ?? fail NotFound {}
 }
 

@@ -433,7 +433,7 @@ test "alwaysinline, inlinehint and noinline glue all hoist alike and leave only 
         compiler.shard_add_row(mut sh, compiler.glue_def_row(egl_hinted(sym, hint)))?
     }
     compiler.shard_add_row(mut sh, compiler.text_def_row("@egl_use", "define void @egl_use(ptr nonnull %p) #0 {\nentry:\n  call void @egl_thunk_ai(ptr nonnull %p)\n  call void @egl_helper_ih(ptr nonnull %p)\n  call void @egl_helper_ni(ptr nonnull %p)\n  ret void\n}\n", false))?
-    let inline = emit_glue_inline_keys(sh.clone(), true)
+    let inline = emit_glue_inline_keys(sh, true)
     assert inline.len() == 0u64
 
     let (defs, _) = emit_extract_shard_glue(mut sh)
@@ -487,7 +487,7 @@ test "alwaysinline glue naming a shard-local text symbol stays inline" {
     let sh = compiler.ShardAssembly {}
     compiler.shard_add_row(mut sh, compiler.text_def_row("@egl_rt", "define fastcc i8 @egl_rt(i64 %x) {\n  ret i8 0\n}\n", false))?
     compiler.shard_add_row(mut sh, compiler.glue_def_row(egl_hinted("egl_local_ai", "alwaysinline")))?
-    assert emit_glue_inline_keys(sh.clone(), true).contains("@egl_local_ai")
+    assert emit_glue_inline_keys(sh, true).contains("@egl_local_ai")
     let (defs, _) = emit_extract_shard_glue(mut sh)
     assert defs.len() == 0u64
     assert sh.glue.contains("@egl_local_ai") && sh.definitions.contains("@egl_local_ai") && sh.rows.contains("$$egl_local_ai")
