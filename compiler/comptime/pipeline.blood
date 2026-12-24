@@ -5,7 +5,7 @@
 /// library eagerly (`comptime_exec`) where supported by the evaluated code,
 /// `BLOOD_COMPTIME_NATIVE=0` (or any value other than `1`) keeps the VM, and
 /// `BLOOD_COMPTIME_DIFF=1` builds and runs the VM and native side by side where supported by the
-/// evaluated code and refuses any disagreement (`comptime_derive`, and the query's staged
+/// evaluated code and rejects mismatched outcomes (`comptime_derive`, and the query's staged
 /// constants). Unsupported hosts (Linux arm64, Intel macOS, Windows arm64, and WASM, where
 /// `host_llvm_target()` is `None`) always run the VM. One native run (`comptime_exec`) is one
 /// Resident library (`compile_comptime_lib`) the worker loads and runs (`RunWire`); only the
