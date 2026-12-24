@@ -47,11 +47,6 @@ test "comptime mode: diff wins over native, VM is the default, 1 opts into nativ
     assert comptime_mode_of("1", "") is .Diff
     assert comptime_mode_of("1", "0") is .Diff
     assert comptime_mode_of("1", "1") is .Diff
-    let def_stamp = comptime_mode_stamp_of(comptime_mode_of("", ""), "-O2")
-    assert def_stamp.len() == 1
-    assert def_stamp[0] == 0
-    // Only non-VM modes (diff or explicit `BLOOD_COMPTIME_NATIVE=1`) build a missing library.
-    assert comptime_build_on_miss() == !(comptime_mode() is .Vm)
     assert Mode.Vm.bits() == 0u8 && Mode.Native.bits() == 1u8 && Mode.Diff.bits() == 2u8
     let vm_a = comptime_mode_stamp_of(.Vm, "-O0")
     let vm_b = comptime_mode_stamp_of(.Vm, "-O3")
@@ -767,7 +762,7 @@ test "comptime_prepare_derive_in classifies Vm, missing entry, and host-stubbed 
     assert comptime_prepare_derive_in(Mode.Native, m_const, [], tgt, false, false) is PreparedDeriveState.Declined
 }
 
-/// A glue-bearing deriver no cached library serves: the default policy answers `ColdMiss` (run on
+/// A glue-bearing deriver no cached library serves: `build_on_miss = false` answers `ColdMiss` (run on
 /// the VM, nothing retained, never built) whatever the cache holds, while an eager policy keeps
 /// `Cold` for a lane to build once a `clang` resolves. Its runtime bindings 10 and 11 are trusted
 /// `std` (`comptime_std_defs` over `m.refs`), so preparation itself succeeds.

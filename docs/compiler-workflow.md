@@ -53,9 +53,9 @@ blood load --stage-only .
   in `.github/release/seed.json`, so a feature you add today can't be used there until the next
   release is pinned.
 - **Compile-time code** runs in the interpreter by default. On Linux x86-64, macOS arm64 and Windows
-  x86-64, `BLOOD_COMPTIME_NATIVE=1` opts into native execution (reusing a cached library or building a
-  missing one first), `BLOOD_COMPTIME_NATIVE=0` (or any other value) keeps the interpreter, and
-  `BLOOD_COMPTIME_DIFF=1` (which wins over both) runs both ways and refuses any difference.
+  x86-64, `BLOOD_COMPTIME_NATIVE=1` runs supported code natively (reusing or building a cached
+  library), `BLOOD_COMPTIME_NATIVE=0` (or any value other than `1`) interprets, and
+  `BLOOD_COMPTIME_DIFF=1` (which wins) runs supported code both ways and refuses any difference.
 - **Numbers need context.** Give the compiler version and the machine with every measurement.
 - **Something annoyed you?** File a GitHub issue labelled `pain` before you work around it.
 
