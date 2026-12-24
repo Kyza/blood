@@ -479,7 +479,9 @@ priv fn qo_reprove_after_inline(mut vm: blood.prove.VerifiedModule, mut f: compi
 /// Run the dev-backend quick-optimizer pipeline on one BIR function against an already-opened `vm`:
 /// [[quick_opt_sroa_vm]], [[quick_opt_jump_to_match_vm]], and [[quick_opt_byte_load_merge_vm]] in
 /// order, validating each pass's witnesses independently against its own before/after snapshot and
-/// rolling back on refusal. The returned `witnesses` list concatenates every pass's witnesses for
+/// rolling back on refusal. When `reprove` is `true`, re-runs `Mode.Infer` bounds reproof via
+/// [[qo_reprove_after_inline]] between jump-to-match and byte-load merge. The returned `witnesses`
+/// list concatenates every pass's witnesses for
 /// reporting/stats; callers wanting to re-run [[check_bir_rewrite_vm]] must invoke each pass
 /// separately because [[check_bir_rewrite_vm]] rejects mixed witness kinds.
 priv fn run_quick_opt_in(
