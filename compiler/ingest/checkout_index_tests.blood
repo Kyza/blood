@@ -16,7 +16,7 @@ priv fn ckix_entry(row: u64, path: str, ns: str, name: str, hidden: bool) -> Che
 /// Canonical BLAKE3 digest over the indexed entry set, independent of insertion order.
 priv fn checkout_index_digest(ix: CheckoutIndex) -> blood.Hash {
     let file_order = checkout_file_order(ix)
-    let buf: Vec<u8> = Vec.with_capacity(128)
+    let buf = Vec.with_capacity(128)
     let hasher = checkout_digest_begin(file_order.len(), mut buf)
     let file_hasher = std.hash.Blake3.derive_key(CHECKOUT_INDEX_FILE_DOMAIN)
     let rows = ix.rows.view_of()

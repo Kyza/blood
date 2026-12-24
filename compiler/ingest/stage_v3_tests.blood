@@ -51,7 +51,7 @@ priv fn sv3_sourcemap(cand: Candidate, text_key: blood.Hash) -> SourceMap fails 
 
 @overflow(wrap)
 priv fn fb_line_starts(text: str) -> Vec<u64> {
-    let out: Vec<u64> = Vec.with_capacity<u64>(text.len / 32 + 2)
+    let out: Vec<u64> = Vec.with_capacity(text.len() / 32 + 2)
     fb_line_starts_into(text, mut out)
     out
 }
