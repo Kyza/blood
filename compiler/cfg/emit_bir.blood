@@ -497,7 +497,7 @@ priv fn write_make_op(ctx: OpCtx, dst: TempId, shape: Shape, parts: Vec<TempId>,
 
 /// Lower `Op.Bind` into its planned staging/load into `bind_reg` followed by storing `local`.
 priv fn write_bind_op(ctx: OpCtx, local: blood.LocalId, site: UseId, mut out: Vec<compiler.BirInst>) fails { WriteGap } {
-    let r = write_id(ctx.env.op_bind_reg(ctx.oi) ?? fail WriteGap.Expansion)
+    let r = write_id(ctx.env.op_bind_reg(ctx.oi) ?? fail .Expansion)
     let ri = r.to_u64()
     if ri >= ctx.plan.temps.flags.len() || ri >= ctx.regs.len() { fail WriteGap.Expansion }
     let local_idx = blood.Ordinal.index(local)
