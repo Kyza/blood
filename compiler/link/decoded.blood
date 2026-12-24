@@ -26,27 +26,27 @@ priv fn intern_ref(mut refs: Vec<Option<DefRef>>, id: UnitId) -> u32 {
 
 priv fn rt_rewrite_op(op: compiler.BirOp, mut refs: Vec<Option<DefRef>>, rt: Map<str, UnitId>) -> (Option<compiler.BirOp>, ProcessUse) fails { RuntimeMarkerFault } {
     match op {
-        compiler.BirOp.CCall { dst, errno, sig, args } => match rt_marker_of(sig) {
-            Option.None => (Option<compiler.BirOp>.None, ProcessUse.Absent)
-            Option.Some(row) => {
-                if errno is Option.Some || sig.errno || !(sig.ret is compiler.CRet.NullableCStr) || sig.params.len() != 1 || args.len() != 1 {
+        .CCall { dst, errno, sig, args } => match rt_marker_of(sig) {
+            .None => (.None, .Absent)
+            .Some(row) => {
+                if errno is .Some(_) || sig.errno || !(sig.ret is .NullableCStr) || sig.params.len() != 1 || args.len() != 1 {
                     fail RuntimeMarkerFault { item: row.helper.clone(), gap: link_gap(blood.Construct.LinkRuntime, 807) }
                 }
                 let uid = rt.lookup(row.helper) ?? fail RuntimeMarkerFault { item: row.helper.clone(), gap: link_gap(blood.Construct.LinkRuntime, 806) }
                 let call = compiler.BirOp.Call { dst, callee: intern_ref(mut refs, uid), args: args.clone() }
-                (Option<compiler.BirOp>.Some(call), ProcessUse.Used)
+                (.Some(call), .Used)
             }
         }
-        compiler.BirOp.PerfCounter { dst, counter } if counter is compiler.PerfCounter.NowNs => {
+        .PerfCounter { dst, counter: .NowNs } => {
             let uid = rt.lookup(RT_CLOCK) ?? fail RuntimeMarkerFault { item: RT_CLOCK, gap: link_gap(blood.Construct.LinkRuntime, 806) }
-            (Option<compiler.BirOp>.Some(compiler.BirOp.Call { dst, callee: intern_ref(mut refs, uid), args: [] }), ProcessUse.Absent)
+            (.Some(.Call { dst, callee: intern_ref(mut refs, uid), args: [] }), .Absent)
         }
-        compiler.BirOp.PerfCounter { dst, counter: .Steps } => {
+        .PerfCounter { dst, counter: .Steps } => {
             // Native backends (LLVM and direct asm) have no monotonic step counter and always
             // lower Steps to 0; folding runs only on native decode, never before the BIR VM.
-            (.Some(.Const { dst, value: .Scalar { scalar: .U64, bits: 0u64 } }), .Absent)
+            (.Some(.Const { dst, value: .Scalar { scalar: .U64, bits: 0 } }), .Absent)
         }
-        _ => (Option<compiler.BirOp>.None, ProcessUse.Absent)
+        _ => (.None, .Absent)
     }
 }
 

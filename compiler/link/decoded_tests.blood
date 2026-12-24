@@ -1,8 +1,8 @@
 namespace blood.link
 
-priv fn decoded_counter_fn(counter: compiler.PerfCounter) -> compiler.BirFunction {
+fn decoded_counter_fn(counter: compiler.PerfCounter) -> compiler.BirFunction {
     let insts: Vec<compiler.BirInst> = [
-        dispatch_inst(move .Const { dst: 0, value: .Scalar { scalar: .U64, bits: 7u64 } }),
+        dispatch_inst(move .Const { dst: 0, value: .Scalar { scalar: .U64, bits: 7 } }),
         dispatch_inst(move .PerfCounter { dst: 1, counter }),
     ]
     let flags = compiler.RcFlags { needs_zero: false, borrowed: false }
@@ -48,31 +48,24 @@ test "finish_decoded folds PerfCounter.Steps to 0u64 and unlocks leaf and effect
 
     assert !direct_leaf_eligible(raw, types)
     let before_eff = compiler.body_effect_summary(raw, types)
-    assert before_eff.memory is .Impure && !before_eff.willreturn
+    assert before_eff.memory is .Impure
+    assert !before_eff.willreturn
 
     let (dec, rewrote) = finish_decoded_consts_tracked(move raw, move types.clone(), [], empty_rt, [])?
     assert rewrote
     assert dec.process is .Absent
     assert dec.refs.len() == 0
-    assert match dec.function.blocks[0].insts[0].op {
-        .Const { dst, value: .Scalar { scalar: .U64, bits } } => dst == 0 && bits == 7u64
-        _ => false
-    }
-    assert match dec.function.blocks[0].insts[1].op {
-        .Const { dst, value: .Scalar { scalar: .U64, bits } } => dst == 1 && bits == 0u64
-        _ => false
-    }
+    assert dec.function.blocks[0].insts[0].op is .Const { dst: 0, value: .Scalar { scalar: .U64, bits: 7 } }
+    assert dec.function.blocks[0].insts[1].op is .Const { dst: 1, value: .Scalar { scalar: .U64, bits: 0 } }
     assert direct_leaf_eligible(dec.function, dec.types)
     let after_eff = compiler.body_effect_summary(dec.function, dec.types)
-    assert after_eff.memory is .None && after_eff.willreturn
+    assert after_eff.memory is .None
+    assert after_eff.willreturn
 
     // The dev-image entry point folds Steps with an empty runtime table as well.
     let dev_dec = finish_decoded(move decoded_counter_fn(.Steps), move types, [], empty_rt)?
     assert dev_dec.process is .Absent
-    assert match dev_dec.function.blocks[0].insts[1].op {
-        .Const { dst, value: .Scalar { scalar: .U64, bits } } => dst == 1 && bits == 0u64
-        _ => false
-    }
+    assert dev_dec.function.blocks[0].insts[1].op is .Const { dst: 1, value: .Scalar { scalar: .U64, bits: 0 } }
 }
 
 test "finish_decoded leaves other PerfCounter reads intact and still lowers NowNs" {
@@ -82,13 +75,11 @@ test "finish_decoded leaves other PerfCounter reads intact and still lowers NowN
         let (dec, rewrote) = finish_decoded_consts_tracked(move decoded_counter_fn(counter), move types, [], empty_rt, [])?
         assert !rewrote
         assert dec.process is .Absent
-        assert match dec.function.blocks[0].insts[1].op {
-            .PerfCounter { dst, counter: got } => dst == 1 && match (got, counter) {
+        assert dec.function.blocks[0].insts[1].op is .PerfCounter { dst: 1, counter: got }
+            && match (got, counter) {
                 (.HeapAllocs, .HeapAllocs) | (.HeapBytes, .HeapBytes) | (.BufferCopies, .BufferCopies) => true
                 _ => false
             }
-            _ => false
-        }
     }
 
     let missing_types: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U64 }]
@@ -105,8 +96,5 @@ test "finish_decoded leaves other PerfCounter reads intact and still lowers NowN
     assert now_rewrote
     assert now_dec.process is .Absent
     assert now_dec.refs.len() == 1
-    assert match now_dec.function.blocks[0].insts[1].op {
-        .Call { dst, callee, args } => dst == 1 && callee == 0 && args.len() == 0
-        _ => false
-    }
+    assert now_dec.function.blocks[0].insts[1].op is .Call { dst: 1, callee: 0, args } && args.len() == 0
 }
