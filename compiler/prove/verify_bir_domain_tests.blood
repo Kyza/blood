@@ -854,7 +854,8 @@ test "vb_proves_span_end caps SubRel scan at MAX_SUBREL_SCAN while keeping earli
     FlowFacts.add_sub_rel(mut env.facts, 99u32, Aff { root: 4u32, offset: 0 }, Aff { root: 5u32, offset: 0 })
     assert env.facts.sub_rels.len() == 1u64
     for i in 1u64..(MAX_SUBREL_SCAN - 1u64) {
-        FlowFacts.add_sub_rel(mut env.facts, 4u32, Aff { root: 4u32, offset: i.to_i64() }, Aff { root: 5u32, offset: 0 })
+        let off = i.to_i64()
+        FlowFacts.add_sub_rel(mut env.facts, 4u32, Aff { root: 4u32, offset: off }, Aff { root: 5u32, offset: off })
     }
     FlowFacts.add_sub_rel(mut env.facts, 2u32, Aff { root: 0u32, offset: 0 }, Aff { root: 1u32, offset: 0 })
     FlowFacts.add_edge(mut env.facts, 3u32, 2u32, 0, 0, .Inclusive)
@@ -2215,17 +2216,19 @@ test "C17 root-diff lookup, 2-hop scaled chain, scaled bridge on scale > 1, and 
     FlowFacts.add_sub_rel(mut env4.facts, 3u32, Aff { root: 0, offset: 0 }, Aff { root: 1, offset: 0 })
     assert env4.facts.sub_rels.len() == before_dup
     for i in 0u64..(MAX_SUBREL_SCAN + 2u64) {
-        FlowFacts.add_sub_rel(mut env4.facts, 8u32, Aff { root: 8u32, offset: i.to_i64() }, Aff { root: 9u32, offset: 0 })
+        let off = i.to_i64()
+        FlowFacts.add_sub_rel(mut env4.facts, 8u32, Aff { root: 8u32, offset: off }, Aff { root: 9u32, offset: off })
     }
     assert env4.facts.sub_rels.len() == MAX_SUBREL_SCAN
     assert vb_proves_u_le(mut sc, env4.facts, aa, d2_aff, .Inclusive)
-    env4.facts.sub_rels.push(SubRel { dst: 8u32, lhs: Aff { root: 8u32, offset: 999 }, rhs: Aff { root: 9u32, offset: 0 } })
+    env4.facts.sub_rels.push(SubRel { dst: 8u32, lhs: Aff { root: 8u32, offset: 999 }, rhs: Aff { root: 9u32, offset: 999 } })
     assert vb_proves_u_le(mut sc, env4.facts, aa, d2_aff, .Inclusive)
     // A second relation pushed directly past `MAX_SUBREL_SCAN` is outside the symmetric scan prefix.
     let f4cap = FlowFacts { spans: [u, u, u, u, u, u, u], edges: [] }
     FlowFacts.add_sub_rel(mut f4cap, 3u32, Aff { root: 0, offset: 0 }, Aff { root: 1, offset: 0 })
     for i in 1u64..MAX_SUBREL_SCAN {
-        FlowFacts.add_sub_rel(mut f4cap, 5u32, Aff { root: 5u32, offset: i.to_i64() }, Aff { root: 6u32, offset: 0 })
+        let off = i.to_i64()
+        FlowFacts.add_sub_rel(mut f4cap, 5u32, Aff { root: 5u32, offset: off }, Aff { root: 6u32, offset: off })
     }
     assert f4cap.sub_rels.len() == MAX_SUBREL_SCAN
     f4cap.sub_rels.push(SubRel { dst: 4u32, lhs: Aff { root: 0, offset: 0 }, rhs: Aff { root: 2, offset: 0 } })
