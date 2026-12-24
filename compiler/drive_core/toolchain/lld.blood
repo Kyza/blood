@@ -33,6 +33,8 @@ pub struct ElfLldRequest {
     pub raw_cc: Option<str> = .None
     pub ld_flags: Vec<str> = []
     pub search_dirs: Vec<str> = []
+    /// Exact driver triple for `<triple>-ld.lld*` prefix lookup; defaults to `target.triple()`.
+    pub target_triple: Option<str> = .None
 }
 
 priv struct ElfLldQuery {
@@ -614,7 +616,12 @@ pub fn link_elf_lld(req: ElfLldRequest) -> LinkLld needs { std.os.Libc } {
         compiler_path: elf_compiler_path_dirs(style),
         extra_win_dirs: if style is .Windows { windows_llvm_dirs() } else { [] },
         std_dirs: ["/usr/bin", "/bin"], keg23_dirs: lld_posix_keg23_dirs(),
-        keg_dirs: lld_posix_keg_dirs(), target_triple: req.target.triple(), style,
+        keg_dirs: lld_posix_keg_dirs(),
+        target_triple: match req.target_triple {
+            .Some(t) => if t != "" { t.clone() } else { req.target.triple() }
+            .None => req.target.triple()
+        },
+        style,
     })
 }
 
