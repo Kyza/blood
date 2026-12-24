@@ -41,13 +41,19 @@ priv fn rt_rewrite_op(op: compiler.BirOp, mut refs: Vec<Option<DefRef>>, rt: Map
             let uid = rt.lookup(RT_CLOCK) ?? fail RuntimeMarkerFault { item: RT_CLOCK, gap: link_gap(blood.Construct.LinkRuntime, 806) }
             (Option<compiler.BirOp>.Some(compiler.BirOp.Call { dst, callee: intern_ref(mut refs, uid), args: [] }), ProcessUse.Absent)
         }
+        compiler.BirOp.PerfCounter { dst, counter: .Steps } => {
+            // Native backends (LLVM and direct asm) have no monotonic step counter and always
+            // lower Steps to 0; folding runs only on native decode, never before the BIR VM.
+            (.Some(.Const { dst, value: .Scalar { scalar: .U64, bits: 0u64 } }), .Absent)
+        }
         _ => (Option<compiler.BirOp>.None, ProcessUse.Absent)
     }
 }
 
-/// Rewrite a decoded body's runtime-marker `CCall`s in place; every other instruction is read by
-/// borrow and never copied. `BirOp.RtStateGet` slot operands resolve through `BirOp.Const` and
-/// `const_u8` (`LoadConstDef` `(ref_index, u8_slot)` pairs), failing closed on unresolved slots.
+/// Rewrite a native-decoded body's runtime-marker `CCall`s, `PerfCounter.NowNs`, and
+/// `PerfCounter.Steps` (folded to `0u64`) in place; every other instruction is read by borrow and
+/// never copied. `BirOp.RtStateGet` slot operands resolve through `BirOp.Const` and `const_u8`
+/// (`LoadConstDef` `(ref_index, u8_slot)` pairs), failing closed on unresolved slots.
 pub fn finish_decoded_consts(move f: compiler.BirFunction, move local_types: Vec<compiler.BirTypeNode>, move refs: Vec<Option<DefRef>>, rt_by_name: Map<str, UnitId>, const_u8: [(u32, u8)]) -> DecodedClosed fails { RuntimeMarkerFault } {
     let (dec, _) = finish_decoded_consts_tracked(move f, move local_types, move refs, rt_by_name, const_u8)?
     dec
