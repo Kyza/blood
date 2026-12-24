@@ -133,4 +133,18 @@ test "qv2 toolchain: each stage digest moves the policy of exactly the phases it
     let p_moved = qtt_policies(qv2_domains_for(ct_moved, target, true))
     let want_ct: Vec<bool> = [true, false, false, false, true, true, false, false, false]
     for i in 0..p_base.len() { assert (p_moved[i] != p_base[i]) == want_ct[i] }
+
+    // Unset (or non-"1") comptime env vars default to VM mode, so `identity.comptime` stays out of
+    // both `qv2_toolchain` and all nine `qv2_domains` entries unless explicitly opted in.
+    let default_native = !(blood.comptime.comptime_mode_of("", "") is .Vm)
+    assert !default_native
+    assert qv2_toolchain_for(ct_moved, default_native) == qv2_toolchain_for(ct_base, default_native)
+    assert qv2_domains_for(ct_moved, target, default_native) == qv2_domains_for(ct_base, target, default_native)
+    let (env_diff, env_native) = provide { std.sys.Env.Snapshot } {
+        (std.sys.Env.var("BLOOD_COMPTIME_DIFF") ?? "", std.sys.Env.var("BLOOD_COMPTIME_NATIVE") ?? "")
+    }
+    if env_diff != "1" && env_native != "1" {
+        assert qv2_toolchain(ct_moved) == qv2_toolchain(ct_base)
+        assert qv2_domains(ct_moved, target) == qv2_domains(ct_base, target)
+    }
 }
