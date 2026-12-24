@@ -11,6 +11,12 @@ test "record_key reads a kept payload as a view, so a stored record hashes witho
     assert r.key.eq(stored)
 }
 
+/// A `Kind.Text` record for source text `text`.
+priv fn text_record(text: str) -> Record {
+    let h = record_key_hasher_new()
+    text_record_with(mut h, text)
+}
+
 @budget(max_heap_allocs: 0)
 priv fn record_key_view_zero_alloc(k: Kind, payload: [u8]) -> blood.Hash {
     record_key_view(k, payload)
