@@ -507,15 +507,14 @@ priv fn run_quick_opt_in(
 }
 
 /// Run [[quick_opt_inline_vm]] (when `uin.steps is .Off` and both `uin.leaves` and `uin.callees`
-/// are non-empty) followed by
-/// [[run_quick_opt_in]] on a direct-backend [[compiler.UnitInput]], avoiding module construction and
-/// verifier setup when no pass has a candidate. When [[quick_opt_inline_vm]] made a change, the
-/// post-inline pipeline also re-runs `Mode.Infer` bounds reproof (between
-/// [[quick_opt_jump_to_match_vm]] and [[quick_opt_byte_load_merge_vm]]) so newly exposed caller bounds
-/// can promote spliced callee checks to `Proved`. The returned witnesses are for reporting/stats
-/// only even when every witness is `.Inline`, because post-inline `Mode.Infer` reproof (which can
-/// also promote overflow/div/shift checks) can rewrite the final body beyond the original inline
-/// witnesses.
+/// are non-empty) followed by [[run_quick_opt_in]] on a direct-backend [[compiler.UnitInput]],
+/// avoiding module construction and verifier setup when no pass has a candidate. When
+/// [[quick_opt_inline_vm]] made a change, the post-inline pipeline also re-runs `Mode.Infer` bounds
+/// reproof (between [[quick_opt_jump_to_match_vm]] and [[quick_opt_byte_load_merge_vm]]) so newly
+/// exposed caller bounds can promote spliced callee checks to `Proved`. The returned witnesses are
+/// for reporting/stats only even when every witness is `.Inline`, because post-inline `Mode.Infer`
+/// reproof (which can also promote overflow/div/shift checks) can rewrite the final body beyond the
+/// original inline witnesses.
 pub fn run_quick_opt_unit(mut uin: compiler.UnitInput) -> QuickOptResult {
     let has_leaves = uin.steps is .Off && uin.leaves.len() > 0u64 && uin.callees.len() > 0u64
     let has_local = qo_unit_has_candidate(uin)
