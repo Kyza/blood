@@ -3,6 +3,24 @@
 /// these cover the layer above it, with no worker and no linker.
 namespace blood.emit;
 
+priv fn x64_provision_modules_borrowed(root: str, modules: Vec<str>, clang: str, toolchain: str, move dependencies: Vec<u8>, link_args: Vec<str>, workers: u64, cc: CcIdentity, pinned: Option<DevProviderTool>) -> blood.dev_x64.Provision needs { std.os.Libc } fails { blood.dev.Fallback } {
+    x64_provision_modules_at_pinned(
+        root,
+        X64ProvisionPayload { modules: modules.clone(), toolchain: toolchain.clone(), dependencies: move dependencies },
+        clang, link_args, cc,
+        X64ProvisionOpts { workers, opt: 0i32, layer1_link: false },
+        pinned,
+    )?
+}
+
+priv fn x64_provision_modules(root: str, modules: Vec<str>, clang: str, toolchain: str, move dependencies: Vec<u8>, link_args: Vec<str>, workers: u64, cc: CcIdentity) -> blood.dev_x64.Provision needs { std.os.Libc } fails { blood.dev.Fallback } {
+    x64_provision_modules_borrowed(root, modules, clang, toolchain, move dependencies, link_args, workers, cc, .None)?
+}
+
+priv fn x64_provision_modules_pinned(root: str, modules: Vec<str>, clang: str, toolchain: str, move dependencies: Vec<u8>, link_args: Vec<str>, workers: u64, cc: CcIdentity, move pinned: DevProviderTool) -> blood.dev_x64.Provision needs { std.os.Libc } fails { blood.dev.Fallback } {
+    x64_provision_modules_borrowed(root, modules, clang, toolchain, move dependencies, link_args, workers, cc, .Some(pinned))?
+}
+
 const DX_TARGET: str = "x86_64-unknown-linux-gnu";
 
 priv fn dx_hash(n: u64) -> blood.Hash { blood.Hash { a: 9, b: 1, c: 4, d: n } }
