@@ -386,6 +386,7 @@ pub fn qv2_b2b_prepare_at(
         if capture.faults.len() == 0 {
             let fq = request.clone()
             qv2_pkg_parameters(program.names, capture.delta.pkgs, lib.packages, mut fq)
+            qv2_embed_parameters(capture.embed, mut fq)
             if admit_reject_frozen_drift(policy, 0u64, inv.db, opened, lib, capture, program, fq, cmd, root) {
                 return Result<Qv2Read, blood.diag.Rendered>.Err(qv2_host_refused(HostRefusal { text: FROZEN_DRIFT_MESSAGE }, fmt, 1u8))
             }
@@ -436,6 +437,7 @@ pub fn qv2_b2b_prepare_at(
     request.scope = qv2_scope(cmd, program, lib.packages, request.upstream)
     request.workers = ingest_workers()
     qv2_pkg_parameters(program.names, capture.delta.pkgs, lib.packages, mut request)
+    qv2_embed_parameters(capture.embed, mut request)
     if capture.faults.len() > 0 {
         return Result<Qv2Read, blood.diag.Rendered>.Err(qv2_refusal(.Rejected(capture.faults.clone()), owner.owner(), capture, request, fmt, inv.errors))
     }

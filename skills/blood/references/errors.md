@@ -114,3 +114,4 @@ The parser can report a specific code such as `unclosed_delimiter` or fall back 
 | `privacy_violation` | code outside a type's package, namespace or realm constructs, matches or calls a `priv` or `linear` sealed member | use a `pub` constructor or helper in the type's own home namespace |
 | `sealed_field_read` | a read of a sealed field from outside the type's realm | read it through a `pub` method in the type's namespace |
 | `dbg_in_external` | an external dependency calls `dbg` or `std.dbg` | remove the debug call, or accept `needs { std.Log }` and log through `std.Log` |
+| `embed_file` | a `std.embed` call names a path or glob that is not a literal, leaves the package, matches no file, or is missing or not UTF-8 | name a string literal path or glob under the package's source root, and make the file exist and be UTF-8 for `std.embed.text`/`std.embed.texts` |

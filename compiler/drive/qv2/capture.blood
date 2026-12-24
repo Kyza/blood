@@ -410,6 +410,8 @@ priv struct QueryCapture {
     faults: Vec<blood.ingest.LocatedFault>
     digests: Vec<blood_core.ContentDigest>
     omitted: Set<u64>
+    /// Each package's `std.embed` inputs read for this capture, keyed by package name.
+    embed: Vec<(str, blood.EmbedInputs)> = []
 }
 
 /// Counter-only sub-span timers: no clock read when profiling is off, no RSS probes, and no
@@ -675,11 +677,14 @@ priv fn query_v2_capture_with_ops(mut disk: blood.drive_core.Disk, root: str, pr
     let probe = capture_dir_probe_open(root, use_dirfd)
     defer capture_dir_probe_close(move probe)
     for path in program.unnameable { faults.push(qv2_fault_code(path, blood.Code.Syntax, "source name is not UTF-8")) }
+    let embed_paths: Vec<str> = []
+    let embed_specs: Vec<Vec<blood.EmbedSpec>> = []
     for f in program.files {
         if has_overlays && !blood.drive_core.pkg_external_dir(f.path) {
             if overlays.get_cloned_str(cli_path_key(f.path)) is .Some(ov_text) {
                 let hash = blood.ingest.source_digest(ov_text)
                 digests.push(blood.query.as_digest(hash))
+                embed_capture_specs(f.path, f.batch, ov_text, false, false, mut stats, mut embed_paths, mut embed_specs)
                 if want_ops {
                     ops.push(.Upsert { unit: blood.ingest.SourceUnit { path: f.path.clone(), batch: f.batch.clone(), text: ov_text } })
                 }
@@ -691,13 +696,48 @@ priv fn query_v2_capture_with_ops(mut disk: blood.drive_core.Disk, root: str, pr
             .Err(fault) => { faults.push(fault); continue }
         }
         digests.push(blood.query.as_digest(hash))
+        embed_capture_specs(f.path, f.batch, text, skipped, !skipped, mut stats, mut embed_paths, mut embed_specs)
         if want_ops {
             if skipped { let _ = omitted.insert(ops.len()) }
             ops.push(.Upsert { unit: blood.ingest.SourceUnit { path: f.path.clone(), batch: f.batch.clone(), text } })
         }
     }
+    let embed = embed_collect(disk, root, program, embed_paths, embed_specs)
     let pkgs = if want_ops { program.pkgs.clone() } else { [] }
-    QueryCapture { delta: blood.ingest.IngestDelta { ops, pkgs }, faults, digests, omitted }
+    QueryCapture { delta: blood.ingest.IngestDelta { ops, pkgs }, faults, digests, omitted, embed }
+}
+
+/// Record one captured source file's `std.embed` call specs: scan its text when read, else reuse
+/// the stat cache entry's saved specs (a warm capture skips reading unchanged text), and keep the
+/// stat entry's own copy in step so a later warm run still knows them.
+priv fn embed_capture_specs(
+    path: str,
+    batch: str,
+    text: str,
+    from_cache: bool,
+    save: bool,
+    mut stats: StatCacheV3,
+    mut paths: Vec<str>,
+    mut specs_out: Vec<Vec<blood.EmbedSpec>>,
+) {
+    let specs: Vec<blood.EmbedSpec> = if from_cache {
+        match stats.sources.lookup_str(path) {
+            Option.Some { value: row } => row.embeds.clone(),
+            Option.None => []
+        }
+    } else {
+        embed_scan_specs(path, batch, text)
+    }
+    if save {
+        if stats.sources.lookup_str(path) is Option.Some { value: row } {
+            stats.sources.insert(path.clone(), StatFileV3 { embeds: specs.clone(), ..row })
+            stats.dirty = true
+        }
+    }
+    if specs.len() != 0u64 {
+        paths.push(path.clone())
+        specs_out.push(specs)
+    }
 }
 
 /// The code every K2 answer can depend on: the four stage closures K2's phases run (`sig`,

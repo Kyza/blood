@@ -35,10 +35,15 @@ priv fn sv_file(st: blood.drive_core.ProbeStat, digest: blood.Hash) -> StatFileV
     StatFileV3 { observed: st, digest: digest }
 }
 
+/// One recorded entry carrying the `std.embed` call specs a scan found in the file.
+priv fn sv_file_with_embeds(st: blood.drive_core.ProbeStat, digest: blood.Hash, embeds: Vec<blood.EmbedSpec>) -> StatFileV3 {
+    StatFileV3 { observed: st, digest: digest, embeds: embeds.clone() }
+}
+
 /// A cache holding `paths` in order with `files` beside them and an opaque discovery payload.
 priv fn sv_cache(paths: Vec<str>, files: Vec<StatFileV3>, discovery: Vec<u8>) -> StatCacheV3 {
     let cache: StatCacheV3 = StatCacheV3 {}
-    for i in 0..paths.len() { cache.sources.insert(paths[i].clone(), files[i]) }
+    for i in 0..paths.len() { cache.sources.insert(paths[i].clone(), files[i].clone()) }
     cache.discovery = discovery.clone()
     cache
 }
@@ -229,7 +234,7 @@ test "stat v3: a shard round-trips with its discovery payload and a foreign root
     let climbing_raw: Vec<u8> = stat_v3_encode(sv_cache(climbing, one_a, none), key)
     // Insert the duplicate in the wire bytes: a Map would coalesce it before encoding.
     let twice = raw.clone()
-    let second = STAT_V3_HEAD + STAT_V3_ENTRY + paths[1].len()
+    let second = STAT_V3_HEAD + STAT_V3_ENTRY + paths[1].len() + 1u64
     assert twice[second + 8] == 'b'
     twice[second + 8] = 'a'
     let twice_raw = sv_reseal(twice)
@@ -264,6 +269,8 @@ priv fn sv_raw_frame(key: blood.Hash, entries: Vec<(str, blood.drive_core.ProbeS
         for i in 0..p.len() { out.push(p.byte(i)) }
         stat_v3_put_stat(mut out, st)
         blood.codec.put_hash(mut out, h)
+        let no_embeds: Vec<blood.EmbedSpec> = []
+        bind.Pack.pack(no_embeds, mut out.items)
     }
     for _ in 0u64..STAT_V3_TRAILER { out.push(0u8) }
     sv_reseal(out)
@@ -801,7 +808,7 @@ test "stat v3: evicting head, middle, tail and absent entries keeps remaining ro
 
     // Re-inserting an evicted key stores the new observation without disturbing siblings.
     let updated: StatFileV3 = sv_file(sv_stat(2u64, 99u64, 999u64), blood.ingest.source_digest("c-new"))
-    cache.sources.insert("src/c.blood", updated)
+    cache.sources.insert("src/c.blood", updated.clone())
     assert cache.sources.len() == 3u64
     let Option.Some(fc) = cache.sources.lookup_str("src/c.blood") else { assert false; return }
     assert fc.observed.eq(updated.observed) && fc.digest.eq(updated.digest)
@@ -823,7 +830,7 @@ test "stat v3: bulk eviction encodes identically regardless of eviction order an
         let row: StatFileV3 = sv_file(sv_stat(1u64, i + 1u64, i * 16u64), blood.ingest.source_digest("body-$i"))
         if i % 3u64 == 1u64 {
             kept_paths.push(rel.clone())
-            kept_files.push(row)
+            kept_files.push(row.clone())
         } else {
             evict_idx.push(i)
         }
@@ -882,12 +889,12 @@ test "stat v3: bulk eviction encodes identically regardless of eviction order an
     let re_head: StatFileV3 = sv_file(sv_stat(9u64, 1u64, 11u64), blood.ingest.source_digest("re-head"))
     let re_mid: StatFileV3 = sv_file(sv_stat(9u64, 2u64, 22u64), blood.ingest.source_digest("re-mid"))
     let re_tail: StatFileV3 = sv_file(sv_stat(9u64, 3u64, 33u64), blood.ingest.source_digest("re-tail"))
-    fwd.sources.insert(paths[0].clone(), re_head)
-    fwd.sources.insert(paths[65].clone(), re_mid)
-    fwd.sources.insert(paths[128].clone(), re_tail)
-    rev.sources.insert(paths[128].clone(), re_tail)
-    rev.sources.insert(paths[65].clone(), re_mid)
-    rev.sources.insert(paths[0].clone(), re_head)
+    fwd.sources.insert(paths[0].clone(), re_head.clone())
+    fwd.sources.insert(paths[65].clone(), re_mid.clone())
+    fwd.sources.insert(paths[128].clone(), re_tail.clone())
+    rev.sources.insert(paths[128].clone(), re_tail.clone())
+    rev.sources.insert(paths[65].clone(), re_mid.clone())
+    rev.sources.insert(paths[0].clone(), re_head.clone())
     assert fwd.sources.len() == 46u64 && rev.sources.len() == 46u64
     assert stat_v3_encode(fwd, key) == stat_v3_encode(rev, key)
 
@@ -897,4 +904,24 @@ test "stat v3: bulk eviction encodes identically regardless of eviction order an
     fwd.dirty = false
     stat_v3_evict(mut fwd, paths[0])
     assert !fwd.dirty && fwd.sources.len() == 0u64
+}
+
+test "stat v3: embed call specs round-trip with their source entry" {
+    let key = blood.ingest.source_digest("tree-embed-specs")
+    let a = sv_stat(3u64, 4u64, 5u64)
+    let da = blood.ingest.source_digest("namespace app;\npub const P: str = std.embed.text(\"prompt.md\")\n")
+    let specs: Vec<blood.EmbedSpec> = [
+        blood.EmbedSpec { kind: blood.EmbedKind.Text, literal: "prompt.md" },
+        blood.EmbedSpec { kind: blood.EmbedKind.Glob, literal: "assets/**" },
+    ]
+    let raw: Vec<u8> = stat_v3_encode(sv_cache(["src/app.blood"], [sv_file_with_embeds(a, da, specs)], []), key)
+    let Option.Some(back) = stat_v3_decode(raw.view_of(), key) else { assert false; return }
+    let Option.Some(f) = back.sources.lookup_str("src/app.blood") else { assert false; return }
+    assert f.embeds.len() == 2u64
+    assert f.embeds[0].kind is blood.EmbedKind.Text && f.embeds[0].literal == "prompt.md"
+    assert f.embeds[1].kind is blood.EmbedKind.Glob && f.embeds[1].literal == "assets/**"
+    assert stat_v3_encode(back, key) == raw
+    // A frame whose embed payload is truncated does not certify the entry.
+    let cut: Vec<u8> = raw.slice(0u64, raw.len() - 1u64)
+    assert stat_v3_decode(cut.view_of(), key) is Option.None
 }

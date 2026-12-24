@@ -280,6 +280,9 @@ pub fn call_materialize(env: Env, mut s: State, origin: std.meta.Expr, t: Target
         if op == "rt_bind_borrow" { call_require_rt_bind_value(env, mut s, out, at)? }
     }
     seal_call_patch(env, mut s, origin, t.callee, sub_args, checked)
+    if call_try_embed(env, mut s, origin, t, intrinsic, checked, out, at)? is Option.Some { value: lowered } {
+        return lowered
+    }
     match intrinsic {
         Option.Some(op) => {
             if raised.len() != 0 { fail missing(at, blood.Construct.IntrinsicFails) }

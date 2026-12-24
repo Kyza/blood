@@ -156,6 +156,7 @@ priv fn lsp_refresh(mut be: LspBackend) -> blood.lsp.LspReply needs { std.os.Lib
     }
     request.scope = qv2_scope(cmd, program, be.std_lib.packages, request.upstream)
     qv2_pkg_parameters(program.names, capture.delta.pkgs, be.std_lib.packages, mut request)
+    qv2_embed_parameters(capture.embed, mut request)
     let workers = ingest_workers()
     request.workers = workers
     let sites = ImportSites {}

@@ -221,6 +221,8 @@ BEGIN {
     fix["sealed_field_read"] = "read it through a `pub` method in the type's namespace"
     when["dbg_in_external"] = "an external dependency calls `dbg` or `std.dbg`"
     fix["dbg_in_external"] = "remove the debug call, or accept `needs { std.Log }` and log through `std.Log`"
+    when["embed_file"] = "a `std.embed` call names a path or glob that is not a literal, leaves the package, matches no file, or is missing or not UTF-8"
+    fix["embed_file"] = "name a string literal path or glob under the package's source root, and make the file exist and be UTF-8 for `std.embed.text`/`std.embed.texts`"
 }
 
 BEGIN {

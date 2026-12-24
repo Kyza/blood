@@ -1259,6 +1259,7 @@ priv fn qv2_admit_checkout_core(mut disk: blood.drive_core.Disk, inv: CliInvocat
     let capture = query_v2_capture_profiled(mut disk, root, program, mut stats, reuse, mut prof)
     if capture.faults.len() != 0 { fail HostRefusal { text: qv2_import_text(.Rejected(move capture.faults), capture.delta, .Compact, inv.errors, fold_loads) } }
     qv2_pkg_parameters(program.names, capture.delta.pkgs, lib.packages, mut q)
+    qv2_embed_parameters(capture.embed, mut q)
     q.workers = ingest_workers()
     blood.drive_core.advance_span(mut prof, mut phase, .Stage)
     let decls: Vec<V2Decl> = []

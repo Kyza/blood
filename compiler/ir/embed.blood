@@ -1,0 +1,55 @@
+/// Build-time file embedding (`std.embed`): the inputs the host reads from the checkout and
+/// pins in the query request, plus the literal call specs the stat cache keeps per source file.
+namespace blood;
+
+/// Which `std.embed` function a call names.
+@derive(bind.Pack, Copy, Eq)
+pub enum EmbedKind { Text, Bytes, Glob, Texts }
+
+/// One `std.embed` call found in a source file: the function and its literal path or pattern.
+/// The path is resolved against the package's source root later, with the checkout's disk.
+@derive(bind.Pack, Eq)
+pub struct EmbedSpec {
+    pub kind: EmbedKind,
+    pub literal: str,
+}
+
+/// Why one embedded file could not be delivered.
+@derive(bind.Pack, Copy, Eq)
+pub enum EmbedFault {
+    /// The file does not exist under the package root.
+    Missing,
+    /// The file exists but could not be read; `code` is the OS errno.
+    Unreadable { code: i32 },
+    /// The path resolves outside the package root (for example through a symbolic link).
+    Outside,
+}
+
+/// One file the compiler read for `std.embed`: its package-relative path, its bytes when found,
+/// and why they are absent otherwise. A change to the bytes changes this value, and with it the
+/// build key and every cached answer that read it.
+@derive(bind.Pack)
+pub struct EmbedInputFile {
+    pub path: str,
+    pub bytes: Vec<u8>,
+    pub fault: Option<EmbedFault> = Option<EmbedFault>.None,
+}
+
+/// One glob pattern's expansion for `std.embed.glob`/`std.embed.texts`: the package-relative
+/// paths it matched, sorted. An empty list is a pattern that matched no file.
+@derive(bind.Pack)
+pub struct EmbedInputGlob {
+    pub pattern: str,
+    pub paths: Vec<str>,
+}
+
+/// Everything the host read for one package's `std.embed` calls, pinned as the query input
+/// `blood.query.embed_files_key(pkg)`.
+@derive(bind.Pack)
+pub struct EmbedInputs {
+    pub files: Vec<EmbedInputFile>,
+    pub globs: Vec<EmbedInputGlob>,
+}
+
+pub fn embed_inputs_empty() -> EmbedInputs { EmbedInputs { files: [], globs: [] } }
+

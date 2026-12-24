@@ -1,0 +1,261 @@
+/// Build-time file embedding (`std.embed`).
+///
+/// A direct call to `std.embed.text`, `std.embed.bytes`, `std.embed.glob` or `std.embed.texts`
+/// with a string literal is folded into a literal at the call site: the host read the package's
+/// embedded files and pinned them in `Env.embed` (`blood.query.embed_files_key`). Any other
+/// argument, any fault, any empty glob and any non-UTF-8 text is refused with
+/// `blood.Code.EmbedFile` at the call.
+namespace blood.check;
+
+/// The `std.embed` function `op` names when `path` is its vouched std row, else None.
+priv fn embed_call_kind(env: Env, path: blood.SlotPath, op: str) -> Option<blood.EmbedKind> {
+    if op == "embed_text" && call_sig_is(env, path, "std.embed.text") { return Option.Some { value: blood.EmbedKind.Text } }
+    if op == "embed_bytes" && call_sig_is(env, path, "std.embed.bytes") { return Option.Some { value: blood.EmbedKind.Bytes } }
+    if op == "embed_glob" && call_sig_is(env, path, "std.embed.glob") { return Option.Some { value: blood.EmbedKind.Glob } }
+    if op == "embed_texts" && call_sig_is(env, path, "std.embed.texts") { return Option.Some { value: blood.EmbedKind.Texts } }
+    Option<blood.EmbedKind>.None
+}
+
+priv fn embed_call_name(kind: blood.EmbedKind) -> str {
+    match kind {
+        blood.EmbedKind.Text => "std.embed.text",
+        blood.EmbedKind.Bytes => "std.embed.bytes",
+        blood.EmbedKind.Glob => "std.embed.glob",
+        blood.EmbedKind.Texts => "std.embed.texts",
+    }
+}
+
+/// The one string literal argument of an embed call, or a refusal naming the function.
+priv fn embed_literal_arg(s: State, checked: Vec<CArg>, at: blood.Site, name: str) -> str fails { blood.Rejected } {
+    if checked.len() != 1 {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name` takes exactly one string literal path" }])
+    }
+    let v = checked[0].value
+    if v.to_u64() >= s.vals.len() {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name` needs a string literal path" }])
+    }
+    if s.vals[v.to_u64()].info is VInfo.Text { value } { return value.clone() }
+    fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name` needs a string literal path, not a computed value" }])
+}
+
+/// Whether `raw` is a clean package-relative path: forward slashes, no empty, `.` or `..` segment,
+/// no leading slash, no backslash, no NUL and no drive prefix.
+priv fn embed_path_clean(raw: str) -> bool {
+    blood_core.WorkspacePath.parse(raw) is Option.Some { .. }
+}
+
+priv fn embed_file_index(inputs: blood.EmbedInputs, path: str) -> Option<u64> {
+    for i in 0..inputs.files.len() {
+        if inputs.files[i].path == path { return Option.Some { value: i } }
+    }
+    Option<u64>.None
+}
+
+priv fn embed_glob_index(inputs: blood.EmbedInputs, pattern: str) -> Option<u64> {
+    for i in 0..inputs.globs.len() {
+        if inputs.globs[i].pattern == pattern { return Option.Some { value: i } }
+    }
+    Option<u64>.None
+}
+
+/// A refusal for one embedded file whose read faulted.
+priv fn embed_fault_reject(at: blood.Site, path: str, fault: blood.EmbedFault) -> blood.Rejected {
+    let text: str = match fault {
+        blood.EmbedFault.Missing => "no file `$path` in the package",
+        blood.EmbedFault.Outside => "`$path` resolves outside the package",
+        blood.EmbedFault.Unreadable { code } => "cannot read `$path`: ${blood.drive_core.io_code_text("", code)}",
+    }
+    reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text }])
+}
+
+/// The UTF-8 text of embedded file `path`, or a refusal (missing, unreadable, outside, not UTF-8).
+priv fn embed_text_of(env: Env, path: str, at: blood.Site) -> str fails { blood.Rejected } {
+    let Option.Some { value: idx } = embed_file_index(env.embed, path) else {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "no file `$path` in the package" }])
+    }
+    let inputs = env.embed
+    let fault = inputs.files[idx].fault
+    if fault is Option.Some { value: why } { fail embed_fault_reject(at, path, why) }
+    try {
+        std.text.from_utf8_slice(env.embed.files[idx].bytes.view_of())?
+    } catch {
+        std.Malformed { at: bad } => fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$path` is not UTF-8 (byte $bad)" }])
+    }
+}
+
+/// One embedded file as a `Vec<u8>` value: one literal temp per distinct byte, then one `Make`
+/// with shape `Array` over the `Vec<u8>` type (the lowering of `b"..."` in a `Vec<u8>` slot).
+priv fn embed_bytes_vec(env: Env, mut s: State, bytes: [u8], ty: blood.TyId, origin: std.meta.Expr, at: blood.Site) -> u32 fails { blood.Unsupported } {
+    let Option.Some { value: elem } = std_vec(env, s, ty, at)? else { fail missing(at, blood.Construct.Malformed) }
+    v_at(mut s, origin.id.to_u32())
+    let parts: Vec<blood.cfg.TempId> = Vec.with_capacity(bytes.len())
+    let literals = [Option<blood.cfg.TempId>.None; 256]
+    for byte in bytes {
+        let i = byte.to_u64()
+        if literals[i] is Option.Some { value: t } {
+            parts.push(t)
+            continue
+        }
+        let dst = s.b.temp(elem)
+        let _ = s.b.emit(.Pure { dst, scalar: .Lit(i), args: [], traps: false })?
+        literals[i] = Option.Some { value: dst }
+        parts.push(dst)
+    }
+    let dst = s.b.temp(ty)
+    let _ = s.b.emit(blood.cfg.Op.Make { dst, shape: blood.cfg.Shape.Array, parts })?
+    v_temp(mut s, dst, ty, origin)
+}
+
+/// The `Vec<u8>` type of an embedded file's `bytes` field: the table's own `Vec` slot at `u8`,
+/// so a table constructor never reuses its `Vec<File>` type for the field.
+priv fn embed_bytes_ty(mut s: State, out: blood.TyId, at: blood.Site) -> blood.TyId fails { blood.Unsupported } {
+    let k = blood.Ordinal.index(out)
+    if k >= s.b.g.types.nodes.len() { fail missing(at, blood.Construct.Malformed) }
+    let vec_slot: Option<blood.SlotPath> = match s.b.g.types.nodes[k] {
+        blood.TyNode.Named { slot, .. } => Option.Some { value: slot.clone() },
+        _ => Option.None,
+    }
+    let Option.Some { value: slot } = vec_slot else { fail missing(at, blood.Construct.Malformed) }
+    let u8_ty = ty(mut s, blood.TyNode.Int { signed: false, bits: 8 }, at)?
+    ty(mut s, blood.TyNode.Named { slot, args: [u8_ty] }, at)?
+}
+
+/// The layout positions of `path` and of the data field (`bytes` or `text`) of the table's
+/// element struct, written in that order, so a constructor passes them in layout order.
+priv fn embed_struct_order(env: Env, s: State, file_ty: blood.TyId, at: blood.Site) -> Option<(u32, u32)> fails { blood.Unsupported } {
+    let k = blood.Ordinal.index(file_ty)
+    if k >= s.b.g.types.nodes.len() { return Option.None }
+    let blood.TyNode.Named { slot, .. } = s.b.g.types.nodes[k] else { return Option.None }
+    let sig = nominal_sig(env, slot, at)?
+    let blood.SigNode.Struct { fields, .. } = sig.node else { return Option.None }
+    let path_i: Option<u32> = Option<u32>.None
+    let data_i: Option<u32> = Option<u32>.None
+    for i in 0..fields.len() {
+        if fields[i].name == "path" {
+            path_i = Option.Some { value: i.to_u32() }
+        } else if fields[i].name == "bytes" || fields[i].name == "text" {
+            data_i = Option.Some { value: i.to_u32() }
+        }
+    }
+    match (path_i, data_i) {
+        (Option.Some(a), Option.Some(b)) => Option.Some { value: (a, b) },
+        _ => Option.None,
+    }
+}
+
+/// One embedded file folded to a literal: `std.embed.text` gives a `str`, `std.embed.bytes` a
+/// `Vec<u8>`.
+priv fn embed_single_value(env: Env, mut s: State, path: str, out: blood.TyId, origin: std.meta.Expr, at: blood.Site, want_text: bool) -> u32 fails { blood.Rejected, blood.Unsupported } {
+    if want_text {
+        let text = embed_text_of(env, path, at)?
+        return v_text(mut s, text, out, origin)?
+    }
+    let Option.Some { value: idx } = embed_file_index(env.embed, path) else {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "no file `$path` in the package" }])
+    }
+    let inputs = env.embed
+    let fault = inputs.files[idx].fault
+    if fault is Option.Some { value: why } { fail embed_fault_reject(at, path, why) }
+    embed_bytes_vec(env, mut s, inputs.files[idx].bytes.view_of(), out, origin, at)?
+}
+
+/// A glob's matched files folded to a literal `Vec<std.embed.File>` (`want_text == false`) or
+/// `Vec<std.embed.TextFile>` (`want_text == true`), sorted by path as the host listed them.
+priv fn embed_glob_value(env: Env, mut s: State, pattern: str, out: blood.TyId, origin: std.meta.Expr, at: blood.Site, want_text: bool) -> u32 fails { blood.Rejected, blood.Unsupported } {
+    let name = if want_text { "std.embed.texts" } else { "std.embed.glob" }
+    let Option.Some { value: gidx } = embed_glob_index(env.embed, pattern) else {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name`: pattern `$pattern` matches no files in the package" }])
+    }
+    let count = env.embed.globs[gidx].paths.len()
+    if count == 0 {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name`: pattern `$pattern` matches no files in the package" }])
+    }
+    let Option.Some { value: file_ty } = std_vec(env, s, out, at)? else { fail missing(at, blood.Construct.Malformed) }
+    let Option.Some { value: order } = embed_struct_order(env, s, file_ty, at)? else { fail missing(at, blood.Construct.Malformed) }
+    let (path_i, data_i) = order
+    let str_ty = ty(mut s, blood.TyNode.Str, at)?
+    let bytes_ty = if want_text { str_ty } else { embed_bytes_ty(mut s, out, at)? }
+    let values: Vec<u32> = Vec.with_capacity(count)
+    for k in 0..count {
+        let path = env.embed.globs[gidx].paths[k].clone()
+        let path_v = v_text(mut s, path, str_ty, origin)?
+        let data_v = if want_text {
+            let text = embed_text_of(env, path, at)?
+            v_text(mut s, text, str_ty, origin)?
+        } else {
+            let Option.Some { value: fidx } = embed_file_index(env.embed, path) else {
+                fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "no file `$path` in the package" }])
+            }
+            let inputs = env.embed
+            let fault = inputs.files[fidx].fault
+            if fault is Option.Some { value: why } { fail embed_fault_reject(at, path, why) }
+            embed_bytes_vec(env, mut s, inputs.files[fidx].bytes.view_of(), bytes_ty, origin, at)?
+        }
+        let file_v = v_make_vals(env, mut s, blood.cfg.Shape.Struct, [path_v, data_v], [path_i, data_i], file_ty, origin)?
+        values.push(file_v)
+    }
+    v_make_vals(env, mut s, blood.cfg.Shape.Array, values, [], out, origin)?
+}
+
+/// Fold a direct `std.embed` call into a literal. Returns None when the call is not one of the
+/// four vouched `std.embed` functions, so the ordinary call path keeps it.
+pub fn call_try_embed(
+    env: Env,
+    mut s: State,
+    origin: std.meta.Expr,
+    t: Target,
+    intrinsic: Option<str>,
+    checked: Vec<CArg>,
+    out: blood.TyId,
+    at: blood.Site,
+) -> Option<u32> fails { blood.Rejected, blood.Unsupported } {
+    let kind_opt: Option<blood.EmbedKind> = match intrinsic {
+        Option.Some(op) => embed_call_kind(env, t.path, op),
+        Option.None => Option<blood.EmbedKind>.None,
+    }
+    let Option.Some { value: kind } = kind_opt else { return Option.None }
+    let name = embed_call_name(kind)
+    let literal = embed_literal_arg(s, checked, at, name)?
+    if !embed_path_clean(literal) {
+        fail reject(at, blood.Code.EmbedFile, [blood.DiagArg.Word { text: "`$name` needs a clean package-relative path literal, with no leading `/`, `\\` or `.`/`..` segments" }])
+    }
+    let value = match kind {
+        blood.EmbedKind.Text => embed_single_value(env, mut s, literal, out, origin, at, true)?,
+        blood.EmbedKind.Bytes => embed_single_value(env, mut s, literal, out, origin, at, false)?,
+        blood.EmbedKind.Glob => embed_glob_value(env, mut s, literal, out, origin, at, false)?,
+        blood.EmbedKind.Texts => embed_glob_value(env, mut s, literal, out, origin, at, true)?,
+    }
+    Option.Some { value }
+}
+
+/// Whether `d` calls one of the four compiler-provided `std.embed` functions directly.
+/// `qt_types_check` reads the package's embedded inputs only when this holds, so a definition
+/// that names none records no read of that query input (in particular, a certified `std` with no
+/// embed calls stays certifiable).
+pub fn def_uses_embed(d: blood.Def, sigs: blood.Sigs) -> bool {
+    if d.exprs.len() == 0 || d.slots.len() == 0 { return false }
+    let embed_slot: Vec<bool> = Vec.filled(d.slots.len(), false)
+    let any = false
+    for i in 0..d.slots.len() {
+        if i >= sigs.slot.len() { break }
+        let row = sigs.slot[i].to_u64()
+        if row >= sigs.names.len() || row >= sigs.sig_count() { continue }
+        let nm = sigs.names[row]
+        if nm == "std.embed.text" || nm == "std.embed.bytes" || nm == "std.embed.glob" || nm == "std.embed.texts" {
+            embed_slot[i] = true
+            any = true
+        }
+    }
+    if !any { return false }
+    for ex in d.exprs {
+        let callee: std.meta.Def = match ex {
+            std.meta.ExprNode.Call { callee, .. } => callee,
+            _ => continue,
+        }
+        if callee.id >= d.refs.len() { continue }
+        if d.refs[callee.id] is blood.DefRef.External { slot } && slot.to_u64() < embed_slot.len() && embed_slot[slot.to_u64()] {
+            return true
+        }
+    }
+    false
+}

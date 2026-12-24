@@ -808,6 +808,7 @@ priv fn qv2_run_in_resident_body(mut daemon: Option<DaemonState>, raw_inv: CliIn
     }
     request.scope = qv2_scope(cmd, program, lib.packages, request.upstream)
     qv2_pkg_parameters(program.names, capture.delta.pkgs, lib.packages, mut request)
+    qv2_embed_parameters(capture.embed, mut request)
     if capture.faults.len() > 0 {
         blood.drive_core.advance_span(mut prof, mut phase, .Render)
         let faults = std.mem.replace<Vec<blood.ingest.LocatedFault>>(mut capture.faults, [])
@@ -870,6 +871,7 @@ priv fn qv2_run_in_resident_body(mut daemon: Option<DaemonState>, raw_inv: CliIn
         fallback_ns = blood.drive_core.advance_span(mut prof, mut phase, .Read)
         capture = query_v2_capture_profiled(mut disk, root, program, mut stats, false, mut prof)
         if opts.script_source is .Some(s) { script_source_apply_default_ns(s, mut capture) }
+        qv2_embed_parameters(capture.embed, mut request)
         if capture.faults.len() != 0 {
             blood.drive_core.advance_span(mut prof, mut phase, .Render)
             let faults = std.mem.replace<Vec<blood.ingest.LocatedFault>>(mut capture.faults, [])
@@ -948,6 +950,7 @@ priv fn qv2_run_in_resident_body(mut daemon: Option<DaemonState>, raw_inv: CliIn
                 product = BuildProduct {}
                 request.scope = qv2_scope(cmd, program, lib.packages, request.upstream)
                 qv2_reset_pkg_parameters(program, capture.delta.pkgs, lib.packages, mut request)
+                qv2_embed_parameters(capture.embed, mut request)
                 request.checkout = .None
                 request.catalog = .None
                 request.proofs = .None

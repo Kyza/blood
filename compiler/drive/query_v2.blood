@@ -590,6 +590,7 @@ pub fn qv2_prepare(inv: CliInvocation, root: str, mut lib: QueryStd, identity: b
     }
     request.scope = qv2_scope(cmd, program, lib.packages, request.upstream)
     qv2_pkg_parameters(program.names, capture.delta.pkgs, lib.packages, mut request)
+    qv2_embed_parameters(capture.embed, mut request)
     if frozen_read {
         let .Some(accepted) = accepted_catalog(request.cache_dir, blood.query.CacheStamp.of(owner)) else {
             return Result<Qv2Prepared, blood.diag.Rendered>.Err { error: qv2_host_refused(HostRefusal { text: "the accepted catalog is unavailable for --frozen" }, fmt, 1u8) }

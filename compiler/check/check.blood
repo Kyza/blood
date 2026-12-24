@@ -52,6 +52,8 @@ pub struct Env {
     op_pres_base: Option<u32> = .None
     self_param: Option<u32> = .None
     pub visibility: blood.Vis = .Public
+    /// The package's `std.embed` inputs pinned as query inputs (`blood.query.embed_files_key`).
+    embed: blood.EmbedInputs = blood.EmbedInputs { files: [], globs: [] }
 }
 
 /// Derive a child `Env` moving `parent` in place (zero-copy for `d`, `sigs`, `open`, `pkg`,

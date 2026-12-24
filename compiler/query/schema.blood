@@ -209,6 +209,14 @@ pub fn pkg_meta_key(pkg: str) -> blood_core.InputKey {
     blood_core.InputKey { subject: .Root(blood_core.digest("b2.query.pkg-meta.v1", std.bytes.of_str(pkg))), kind: .Environment }
 }
 
+/// The request parameter a host pins one package's `std.embed` inputs under (`blood.EmbedInputs`),
+/// keyed by package name. Like [[pkg_meta_key]] it is an `Environment` root, so every producer
+/// reads it as a sealed input and a change of an embedded file moves the seal coverage and every
+/// build key that read it.
+pub fn embed_files_key(pkg: str) -> blood_core.InputKey {
+    blood_core.InputKey { subject: .Root(blood_core.digest("b2.query.embed-files.v1", std.bytes.of_str(pkg))), kind: .Environment }
+}
+
 /// Target triple and resolved machine facts needed by `@derive` expansion, deriver linking,
 /// and constant baking (excluding `runtime`, `options`, `dev_image`, `exports`, and `state`).
 /// Derived from `close_target_key()` by `copy_parameters`, matching `instance_target_key()`.

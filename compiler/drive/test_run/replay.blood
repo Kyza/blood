@@ -792,6 +792,7 @@ priv fn k2_run_probe_inner(mut disk: blood.drive_core.Disk, inv: CliInvocation, 
         let fq = qv2_request(inv.db, inv.cmd, identity)
         if lib.paths.len() != 0 { fq.upstream = .Some(lib.key) }
         qv2_pkg_parameters(mounted.names, mounted.pkgs, lib.packages, mut fq)
+        qv2_embed_parameters(capture.embed, mut fq)
         let m_capture = QueryCapture {
             delta: blood.ingest.IngestDelta { ops: move capture.delta.ops, pkgs: mounted.pkgs.clone() }
             faults: [], digests: capture.digests.clone(), omitted: Set.new()
@@ -819,6 +820,7 @@ priv fn k2_run_probe_inner(mut disk: blood.drive_core.Disk, inv: CliInvocation, 
         bind.Pack.pack(program.files[i].batch, mut checkout_tail.items)
         bind.Pack.pack(capture.digests[i], mut checkout_tail.items)
     }
+    bind.Pack.pack(capture.embed, mut checkout_tail.items)
     bind.Pack.pack(program.pkgs, mut checkout_tail.items)
     for p in program.pkgs { bind.Pack.pack(program.names.get_cloned(p.id), mut checkout_tail.items) }
     bind.Pack.pack(program.unnameable, mut checkout_tail.items)

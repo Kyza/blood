@@ -1,0 +1,61 @@
+/// Files of this package put into the program at build time: one file as text or bytes
+/// (`std.embed.text`, `std.embed.bytes`), or every file a glob matches (`std.embed.glob`,
+/// `std.embed.texts`).
+///
+/// The path or pattern is a string literal relative to the package's source root, and it may not
+/// leave the package. The content is part of the build key, so editing an embedded file starts a
+/// new build, and a missing file, a path outside the package, or text that is not UTF-8 is a
+/// `blood check` error at the call.
+namespace std;
+
+/// One file embedded at build time: its package-relative path (forward slashes) and its bytes.
+pub struct std.embed.File {
+    pub path: str
+    pub bytes: Vec<u8>
+}
+
+/// One text file embedded at build time: its package-relative path and its UTF-8 text.
+pub struct std.embed.TextFile {
+    pub path: str
+    pub text: str
+}
+
+/// The UTF-8 text of the file `path` in this package, read at build time. `path` must be a string
+/// literal naming a file inside the package (a clean relative path from the package source root,
+/// forward slashes, no leading `/`, no `.`/`..` segments); content that is not UTF-8 is a check
+/// error naming the byte offset.
+pub fn std.embed.text(path: str) -> str = @intrinsic("embed_text");
+
+/// The bytes of the file `path` in this package, read at build time. `path` must be a string
+/// literal naming a file inside the package (a clean relative path from the package source root,
+/// forward slashes, no leading `/`, no `.`/`..` segments).
+pub fn std.embed.bytes(path: str) -> Vec<u8> = @intrinsic("embed_bytes");
+
+/// Every regular file of this package matching the glob `pattern`, sorted by path. `pattern` is a
+/// string literal matched against the whole package-relative path with the `walk.Glob` dialect
+/// (`*` inside one segment, `**` zero or more whole segments, `?` one byte, `[abc]`/`[a-z]`/
+/// `[!abc]` a byte set, `{a,b}` alternatives); names starting with `.` are ordinary files. A
+/// pattern that matches no file, or a matched file that cannot be read or resolves outside the
+/// package, is a check error.
+pub fn std.embed.glob(pattern: str) -> Vec<std.embed.File> = @intrinsic("embed_glob");
+
+/// Every regular file of this package matching the glob `pattern`, as UTF-8 text, sorted by path,
+/// with the same pattern rules as [[std.embed.glob]]. A pattern that matches no file, or a
+/// matched file that is not UTF-8, is a check error.
+pub fn std.embed.texts(pattern: str) -> Vec<std.embed.TextFile> = @intrinsic("embed_texts");
+
+/// The file at `path` in `files`, if embedded.
+pub fn std.embed.find(files: [std.embed.File], path: str) -> std.Option<view std.embed.File> {
+    for i in 0..files.len() {
+        if files[i].path == path { return std.Option.Some { value: files[i] } }
+    }
+    std.Option.None
+}
+
+/// The text file at `path` in `files`, if embedded.
+pub fn std.embed.find_text(files: [std.embed.TextFile], path: str) -> std.Option<view std.embed.TextFile> {
+    for i in 0..files.len() {
+        if files[i].path == path { return std.Option.Some { value: files[i] } }
+    }
+    std.Option.None
+}

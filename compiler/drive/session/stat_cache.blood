@@ -2,8 +2,13 @@
 /// source hit must still match the digest of the checkout being probed.
 namespace blood.drive;
 
-@derive(Copy)
-pub struct StatFileV3 { observed: blood.drive_core.ProbeStat, digest: blood.Hash }
+pub struct StatFileV3 {
+    observed: blood.drive_core.ProbeStat
+    digest: blood.Hash
+    /// The `std.embed` call specs found in this source file, kept so a warm capture that skips
+    /// reading the file still knows which embedded files it names.
+    embeds: Vec<blood.EmbedSpec> = []
+}
 
 /// Discovery owns its encoded payload. A cone-only probe must preserve it.
 pub struct StatCacheV3 {
@@ -12,12 +17,13 @@ pub struct StatCacheV3 {
     dirty: bool = false
 }
 
-/// The frame tag: the eight bytes "B2STC3" and two NULs read little-endian. A v2 frame holds a
-/// different tag, and every truncated, resealed or older spelling is a miss, never a partial hit.
-priv const STAT_V3_MAGIC: u64 = 0x0000334354533242u64
+/// The frame tag: the eight bytes "B2STC4" and two NULs read little-endian. An older frame holds
+/// a different tag, and every truncated, resealed or older spelling is a miss, never a partial hit.
+priv const STAT_V3_MAGIC: u64 = 0x0000344354533242u64
 /// The frame head: `[8B tag][32B root key][u64 count][u32 discovery len]`.
 priv const STAT_V3_HEAD: u64 = 52u64
-/// One entry's fixed bytes: `[u32 path len][64B ProbeStat][32B digest]`.
+/// One entry's fixed bytes: `[u32 path len][64B ProbeStat][32B digest]`, followed by the packed
+/// `Vec<blood.EmbedSpec>`.
 priv const STAT_V3_ENTRY: u64 = 100u64
 /// The eight `ProbeStat` words, each little-endian.
 priv const STAT_V3_STAT: u64 = 64u64
@@ -30,7 +36,7 @@ priv const STAT_V3_MAX_BYTES: u64 = 67108864u64
 /// landing keeps every still-matching entry.
 priv const STAT_V3_ROOT_DOMAIN: str = "blood.stat-root.v3"
 /// The domain of the frame's closing checksum.
-priv const STAT_V3_SUM_DOMAIN: str = "blood.stat-cache.v3"
+priv const STAT_V3_SUM_DOMAIN: str = "blood.stat-cache.v4"
 /// Every mode word's file-type field, and the one bit pattern a source may hold.
 priv const STAT_V3_TYPE_MASK: u16 = 61440u16
 priv const STAT_V3_TYPE_FILE: u16 = 32768u16
@@ -106,6 +112,7 @@ pub fn stat_v3_encode(cache: StatCacheV3, root_key: blood.Hash) -> Vec<u8> {
         for i in 0..p.len() { out.push(p.byte(i)) }
         stat_v3_put_stat(mut out, f.observed)
         blood.codec.put_hash(mut out, f.digest)
+        bind.Pack.pack(f.embeds, mut out.items)
     }
     for i in 0..cache.discovery.len() { out.push(cache.discovery[i]) }
     let sum: blood.Hash = blood.digest(STAT_V3_SUM_DOMAIN, out.view_of())
@@ -131,6 +138,7 @@ pub fn stat_v3_decode(raw: [u8], root_key: blood.Hash) -> Option<StatCacheV3> {
     let dlen: u64 = std.bytes.load_u32_le(raw, 48).to_u64()
     if dlen > body - STAT_V3_HEAD - count * STAT_V3_ENTRY { return Option<StatCacheV3>.None }
     let sources: Map<str, StatFileV3> = Map.with_capacity<str, StatFileV3>(count)
+    let pack_reader = bind.reader(raw) ?? return Option<StatCacheV3>.None
     // `sources` already tracks every non-zero path; only dropped zero-digest entries need a
     // secondary set, avoiding a duplicate `Set<str>` and one `path.clone()` per cached file.
     let zero_seen: Set<str> = Set.new<str>()
@@ -148,13 +156,17 @@ pub fn stat_v3_decode(raw: [u8], root_key: blood.Hash) -> Option<StatCacheV3> {
         at = at + STAT_V3_STAT
         let digest: blood.Hash = try { blood.codec.slice_hash_at_checked(raw, at)? } catch { std.Malformed { .. } => return Option<StatCacheV3>.None }
         at = at + 32u64
+        pack_reader.at = at
+        let embeds: Vec<blood.EmbedSpec> = try { bind.Pack.unpack(raw, mut pack_reader)? } catch { std.Malformed { .. } => return Option<StatCacheV3>.None }
+        at = pack_reader.at
+        if at > body { return Option<StatCacheV3>.None }
         if checkout_rel_fault(path) is Option.Some { return Option<StatCacheV3>.None }
         if sources.contains(path) || (zero_seen.len() != 0u64 && zero_seen.contains(path)) { return Option<StatCacheV3>.None }
         if !stat_v3_regular(observed.mode) || !stat_v3_nsec_ok(observed) { return Option<StatCacheV3>.None }
         if digest.eq(zero) {
             let _ = zero_seen.insert(move path)
         } else {
-            sources.insert(move path, StatFileV3 { observed: observed, digest: digest })
+            sources.insert(move path, StatFileV3 { observed: observed, digest: digest, embeds: embeds })
         }
     }
     if body - at != dlen { return Option<StatCacheV3>.None }

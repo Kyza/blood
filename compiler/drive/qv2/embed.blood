@@ -1,0 +1,259 @@
+/// Build-time file discovery for `std.embed`: scans captured source text for `std.embed` calls,
+/// reads the named files and globs through the checkout `Disk`, and pins the result in the query
+/// request under `blood.query.embed_files_key`.
+namespace blood.drive;
+
+/// The `std.embed` call a surface callee name spells, or None.
+priv fn embed_spec_kind(name: str) -> Option<blood.EmbedKind> {
+    if name == "std.embed.text" { return Option.Some { value: blood.EmbedKind.Text } }
+    if name == "std.embed.bytes" { return Option.Some { value: blood.EmbedKind.Bytes } }
+    if name == "std.embed.glob" { return Option.Some { value: blood.EmbedKind.Glob } }
+    if name == "std.embed.texts" { return Option.Some { value: blood.EmbedKind.Texts } }
+    Option<blood.EmbedKind>.None
+}
+
+/// The dotted name a surface expression spells: a path, a field chain or an applied path.
+priv fn embed_surface_path(surface: blood.Surface, start: blood.SurfaceExprId, depth: u64) -> Option<str> {
+    if depth > 64u64 || start.index() >= surface.exprs.len() { return Option.None }
+    match surface.exprs[start.index()].kind {
+        blood.SurfaceExprKind.Path { name } => Option.Some { value: name.clone() },
+        blood.SurfaceExprKind.Pinned { name, .. } => Option.Some { value: name.clone() },
+        blood.SurfaceExprKind.Applied { base, .. } => embed_surface_path(surface, base, depth + 1u64),
+        blood.SurfaceExprKind.Field { base, name } => match embed_surface_path(surface, base, depth + 1u64) {
+            Option.Some(base_name) => Option.Some { value: "${base_name}.${name}" },
+            Option.None => Option.None,
+        },
+        _ => Option.None,
+    }
+}
+
+/// One call's argument list: records the literal path when the callee is `std.embed.*` and the
+/// single argument is a plain string literal. Anything else is left to the checker to refuse.
+priv fn embed_scan_call(surface: blood.Surface, name: Option<str>, args: Vec<blood.SurfaceArg>, mut out: Vec<blood.EmbedSpec>) {
+    let Option.Some { value: full } = name else { return }
+    let Option.Some { value: kind } = embed_spec_kind(full) else { return }
+    if args.len() != 1u64 { return }
+    let aid = args[0].value
+    if aid.index() >= surface.exprs.len() { return }
+    let ex = surface.exprs[aid.index()]
+    let blood.SurfaceExprKind.Lit { spelling } = ex.kind else { return }
+    let lit: std.meta.Literal = try { blood.resolve.literal(spelling, ex.span)? } catch {
+        blood.Rejected { .. } => return,
+        blood.Unsupported { .. } => return,
+    }
+    if lit is std.meta.Literal.Str { value } {
+        out.push(blood.EmbedSpec { kind, literal: value.clone() })
+    }
+}
+
+/// The `std.embed` call specs in one source file, in source order. A file whose text cannot
+/// parse has no specs: the binder reports its syntax error on its own.
+pub fn embed_scan_specs(path: str, batch: str, text: str) -> Vec<blood.EmbedSpec> {
+    let out: Vec<blood.EmbedSpec> = []
+    if !text.contains("embed") { return out }
+    let surface: blood.Surface = try { blood.resolve.parse_for_unit(path, batch, text)? } catch {
+        blood.Rejected { .. } => return out,
+    }
+    for k in 0..surface.exprs.len() {
+        match surface.exprs[k].kind {
+            blood.SurfaceExprKind.Call { callee, args, .. } => {
+                embed_scan_call(surface, embed_surface_path(surface, callee, 0u64), args, mut out)
+            }
+            blood.SurfaceExprKind.DotCall { recv, member, args, .. } => match embed_surface_path(surface, recv, 0u64) {
+                Option.Some(base) => {
+                    let full: str = "${base}.${member}"
+                    embed_scan_call(surface, Option.Some { value: full }, args, mut out)
+                }
+                Option.None => ()
+            },
+            _ => ()
+        }
+    }
+    out
+}
+
+/// Checkout-relative (or host) path of package file `rel` in package whose checkout-relative
+/// source root is `pkg_root`, under checkout root `root`.
+priv fn embed_disk_path(root: str, pkg_root: str, rel: str) -> str {
+    let base: str = if pkg_root == "" {
+        if root == "" { "" } else { root.clone() }
+    } else if root == "" || root == "." {
+        pkg_root.clone()
+    } else {
+        "$root/$pkg_root"
+    };
+    if rel == "" { return base }
+    if base == "" || base == "." { return rel.clone() }
+    "$base/$rel"
+}
+
+/// Whether canonical `file` sits below canonical package root `pkg` on a separator boundary.
+priv fn embed_abs_within(pkg: str, file: str) -> bool {
+    let is_win = std.path.host_flavor() is std.path.PathFlavor.Windows
+    let root: str = if is_win { std.text.lower(pkg) } else { pkg.clone() }
+    let target: str = if is_win { std.text.lower(file) } else { file.clone() }
+    if root == "" || target.len <= root.len { return false }
+    if !target.starts_with(root) { return false }
+    let last = root.byte(root.len - 1u64)
+    if last == '/' || (is_win && last == '\\') { return true }
+    let sep = target.byte(root.len)
+    sep == '/' || (is_win && sep == '\\')
+}
+
+/// Read one package-relative file for `std.embed`, refusing any path that resolves outside the
+/// package root (a symbolic link, for example) and keeping missing files, unreadable files and
+/// escapes distinct.
+pub fn embed_read(disk: blood.drive_core.Disk, root: str, pkg_root: str, rel: str) -> blood.EmbedInputFile needs { std.os.Libc } {
+    let disk_path = embed_disk_path(root, pkg_root, rel)
+    if disk.is_system() {
+        let pkg_dir = embed_disk_path(root, pkg_root, "")
+        let pkg_dir_ok: str = if pkg_dir == "" { "." } else { pkg_dir.clone() }
+        let Option.Some { value: pkg_abs } = checkout_dir_key(disk, pkg_dir_ok) else {
+            return blood.EmbedInputFile { path: rel.clone(), bytes: [], fault: Option.Some { value: blood.EmbedFault.Missing } }
+        }
+        if checkout_dir_key(disk, disk_path) is Option.Some { value: file_abs } {
+            if !embed_abs_within(pkg_abs, file_abs) {
+                return blood.EmbedInputFile { path: rel.clone(), bytes: [], fault: Option.Some { value: blood.EmbedFault.Outside } }
+            }
+        }
+    }
+    let read_path: str = if !disk.is_system() && !disk.mem_contains(disk_path) && (root == "" || root == ".")
+        && !disk_path.starts_with("./") && disk.mem_contains("./$disk_path") { "./$disk_path" } else { disk_path.clone() }
+    // A local copy: `blood.drive_core.disk_read`'s summary publishes a borrow on its `mut`
+    // parameter, and passing a parameter down through it escapes the whole capture chain as a
+    // spurious `view_escapes` in `blood.drive.qv2_artifacts`.
+    let local_disk = disk.clone()
+    try {
+        let bytes = blood.drive_core.disk_read(mut local_disk, read_path)?
+        blood.EmbedInputFile { path: rel.clone(), bytes: move bytes, fault: Option.None }
+    } catch {
+        blood.drive_core.IoFailed { code, .. } => blood.EmbedInputFile { path: rel.clone(), bytes: [], fault: Option.Some { value: blood.EmbedFault.Unreadable { code } } },
+        NotFound {} => blood.EmbedInputFile { path: rel.clone(), bytes: [], fault: Option.Some { value: blood.EmbedFault.Missing } },
+    }
+}
+
+priv fn embed_walk_system(dir: str, rel: str, depth: u64, mut out: Vec<str>) needs { std.os.Libc } {
+    if depth > 64u64 { return }
+    let entries: Vec<std.sys.DirEntry> = try { std.os.list_dir(dir)? } catch { std.os.Errno { .. } => return }
+    for e in entries {
+        let child_rel: str = if rel == "" { e.name.clone() } else { "${rel}/${e.name}" }
+        if e.kind is std.sys.FileKind.Dir {
+            let child_dir: str = if dir == "" || dir == "." { e.name.clone() } else if dir.ends_with("/") { "${dir}${e.name}" } else { "${dir}/${e.name}" }
+            embed_walk_system(child_dir, child_rel, depth + 1u64, mut out)
+        } else if e.kind is std.sys.FileKind.File {
+            out.push(child_rel)
+        }
+    }
+}
+
+priv fn embed_walk_mem(mut disk: blood.drive_core.Disk, dir: str, rel: str, depth: u64, mut out: Vec<str>) {
+    if depth > 64u64 { return }
+    for name in blood.drive_core.disk_entries(mut disk, dir) {
+        let child_rel: str = if rel == "" { name.clone() } else { "${rel}/${name}" }
+        let child_full: str = if dir == "" || dir == "." { name.clone() } else { "${dir}/${name}" }
+        let is_file = disk.mem_contains(child_full) || (dir == "." && disk.mem_contains("./${name}"))
+        if is_file {
+            out.push(child_rel)
+        } else {
+            embed_walk_mem(mut disk, child_full, child_rel, depth + 1u64, mut out)
+        }
+    }
+}
+
+/// Every regular file under the package source root, as package-relative paths.
+priv fn embed_list_files(disk: blood.drive_core.Disk, root: str, pkg_root: str) -> Vec<str> needs { std.os.Libc } {
+    let out: Vec<str> = []
+    let dir = embed_disk_path(root, pkg_root, "")
+    if disk.is_system() {
+        embed_walk_system(if dir == "" { "." } else { dir }, "", 0u64, mut out)
+    } else {
+        let mem_disk = disk.clone()
+        embed_walk_mem(mut mem_disk, dir, "", 0u64, mut out)
+    }
+    out
+}
+
+/// The package-relative paths under `pkg_root` matching `pattern`, sorted. The pattern matches
+/// the whole package-relative path: `*` inside one segment, `**` zero or more whole segments,
+/// `?`, `[...]`, `{a,b}` (the `pkg/walk.Glob` dialect).
+priv fn embed_glob_paths(disk: blood.drive_core.Disk, root: str, pkg_root: str, pattern: str) -> Vec<str> needs { std.os.Libc } {
+    let anchored: str = "/${pattern}"
+    let g: walk.Glob = walk.Glob.parse(anchored)
+    let all = embed_list_files(disk, root, pkg_root)
+    let out: Vec<str> = []
+    for p in move all {
+        if walk.Glob.matches(g, p, walk.EntryKind.File) { out.push(p) }
+    }
+    out.sort_by(|a: str, b: str| -> std.Ordering { std.Ord.cmp(a, b) })
+    out
+}
+
+priv fn embed_has_file(files: Vec<blood.EmbedInputFile>, path: str) -> bool {
+    for f in files { if f.path == path { return true } }
+    false
+}
+
+priv fn embed_has_glob(globs: Vec<blood.EmbedInputGlob>, pattern: str) -> bool {
+    for g in globs { if g.pattern == pattern { return true } }
+    false
+}
+
+priv fn embed_take_file(disk: blood.drive_core.Disk, root: str, pkg_root: str, rel: str, mut files: Vec<blood.EmbedInputFile>) needs { std.os.Libc } {
+    if embed_has_file(files, rel) { return }
+    files.push(embed_read(disk, root, pkg_root, rel))
+}
+
+priv fn embed_take_spec(disk: blood.drive_core.Disk, root: str, pkg_root: str, spec: blood.EmbedSpec, mut files: Vec<blood.EmbedInputFile>, mut globs: Vec<blood.EmbedInputGlob>) needs { std.os.Libc } {
+    if blood_core.WorkspacePath.parse(spec.literal) is Option.None { return }
+    match spec.kind {
+        blood.EmbedKind.Text | blood.EmbedKind.Bytes => embed_take_file(disk, root, pkg_root, spec.literal, mut files),
+        blood.EmbedKind.Glob | blood.EmbedKind.Texts => {
+            if embed_has_glob(globs, spec.literal) { return }
+            let paths = embed_glob_paths(disk, root, pkg_root, spec.literal)
+            for p in paths { embed_take_file(disk, root, pkg_root, p, mut files) }
+            globs.push(blood.EmbedInputGlob { pattern: spec.literal.clone(), paths })
+        }
+    }
+}
+
+/// One `(package name, inputs)` for each package with at least one embed call, with files and
+/// globs sorted so equal checkouts pin byte-identical parameters.
+pub fn embed_collect(
+    disk: blood.drive_core.Disk,
+    root: str,
+    program: blood.drive_core.PkgProgram,
+    unit_paths: Vec<str>,
+    unit_specs: Vec<Vec<blood.EmbedSpec>>,
+) -> Vec<(str, blood.EmbedInputs)> needs { std.os.Libc } {
+    let out: Vec<(str, blood.EmbedInputs)> = []
+    if unit_paths.len() == 0u64 { return out }
+    for pk in 0..program.pkgs.len() {
+        let pkg_name: str = match program.names.get_view(program.pkgs[pk].id) {
+            Option.Some(name) => name.to_owned(),
+            Option.None => program.pkgs[pk].name.clone(),
+        }
+        if pkg_name == "" { continue }
+        let files: Vec<blood.EmbedInputFile> = []
+        let globs: Vec<blood.EmbedInputGlob> = []
+        for u in 0..unit_paths.len() {
+            if blood.ingest.dir_pkg_slot(program.pkgs, unit_paths[u]) != pk + 1u64 { continue }
+            for spec in unit_specs[u] {
+                embed_take_spec(disk, root, program.pkgs[pk].root, spec, mut files, mut globs)
+            }
+        }
+        if files.len() != 0u64 || globs.len() != 0u64 {
+            files.sort_by(|a: blood.EmbedInputFile, b: blood.EmbedInputFile| -> std.Ordering { a.path.cmp(b.path) })
+            globs.sort_by(|a: blood.EmbedInputGlob, b: blood.EmbedInputGlob| -> std.Ordering { a.pattern.cmp(b.pattern) })
+            out.push((pkg_name, blood.EmbedInputs { files, globs }))
+        }
+    }
+    out
+}
+
+/// Pin each package's embedded inputs in the request parameters, so the check stage reads them
+/// as sealed inputs and the content is part of the seal coverage and every build key.
+pub fn qv2_embed_parameters(inputs: Vec<(str, blood.EmbedInputs)>, mut request: blood.query.QueryRequest) {
+    for (pkg, data) in inputs {
+        request.parameters.insert(blood.query.embed_files_key(pkg), blood_core.packed(data))
+    }
+}
