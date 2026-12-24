@@ -7,7 +7,8 @@
 /// dispatches and `TakeSlot` move chains (with optional payload-extraction trampoline forwarding),
 /// and contiguous 4/8-byte little-endian byte-load merging ([[quick_opt_byte_load_merge_vm]] in
 /// `byte_load_opt.blood`). Every pass is validated independently by [[check_bir_rewrite_vm]]
-/// (including full [[blood.prove.VerifiedModule.check_unit]]) and rolled back unchanged on any refusal.
+/// (including full [[blood.prove.VerifiedModule.check_unit]]), retaining only validated rewrites
+/// and restoring the original function if validation ultimately fails.
 namespace blood.emit;
 
 /// Outcome of running [[run_quick_opt_unit]] or one of its passes.
@@ -478,12 +479,12 @@ priv fn qo_reprove_after_inline(mut vm: blood.prove.VerifiedModule, mut f: compi
 
 /// Run the dev-backend quick-optimizer pipeline on one BIR function against an already-opened `vm`:
 /// [[quick_opt_sroa_vm]], [[quick_opt_jump_to_match_vm]], and [[quick_opt_byte_load_merge_vm]] in
-/// order, validating each pass's witnesses independently against its own before/after snapshot and
-/// rolling back on refusal. When `reprove` is `true`, re-runs `Mode.Infer` bounds reproof via
-/// [[qo_reprove_after_inline]] between jump-to-match and byte-load merge. The returned `witnesses`
-/// list concatenates every pass's witnesses for
-/// reporting/stats; callers wanting to re-run [[check_bir_rewrite_vm]] must invoke each pass
-/// separately because [[check_bir_rewrite_vm]] rejects mixed witness kinds.
+/// order, validating each pass's witnesses independently against its own before/after snapshot,
+/// retaining only validated rewrites, and restoring the snapshot if validation ultimately fails.
+/// When `reprove` is `true`, re-runs `Mode.Infer` bounds reproof via [[qo_reprove_after_inline]]
+/// between jump-to-match and byte-load merge. The returned `witnesses` list concatenates every
+/// pass's witnesses for reporting/stats; callers wanting to re-run [[check_bir_rewrite_vm]] must
+/// invoke each pass separately because [[check_bir_rewrite_vm]] rejects mixed witness kinds.
 priv fn run_quick_opt_in(
     m: compiler.BirModule,
     mut vm: blood.prove.VerifiedModule,
@@ -505,7 +506,8 @@ priv fn run_quick_opt_in(
     QuickOptResult { changed: true, witnesses: all }
 }
 
-/// Run [[quick_opt_inline_vm]] (when `uin.steps is .Off` and `uin.leaves` is non-empty) followed by
+/// Run [[quick_opt_inline_vm]] (when `uin.steps is .Off` and both `uin.leaves` and `uin.callees`
+/// are non-empty) followed by
 /// [[run_quick_opt_in]] on a direct-backend [[compiler.UnitInput]], avoiding module construction and
 /// verifier setup when no pass has a candidate. When [[quick_opt_inline_vm]] made a change, the
 /// post-inline pipeline also re-runs `Mode.Infer` bounds reproof (between

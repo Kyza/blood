@@ -40,8 +40,8 @@ priv fn qo_has_byte_load_candidate(f: compiler.BirFunction, types: Vec<compiler.
 }
 
 /// Precondition: `plans` is sorted by non-decreasing `block` (guaranteed by
-/// [[quick_opt_byte_load_merge]], which collects matches in ascending block order and preserves
-/// order in its single-plan and `kept_plans` retries).
+/// [[quick_opt_byte_load_merge_vm]] and [[bl_validate_plans]], which collect matches in ascending
+/// block order and preserve order in single-plan and `kept_plans` retries).
 priv fn bl_apply_plans(
     before: compiler.BirFunction,
     mut f: compiler.BirFunction,
@@ -211,8 +211,10 @@ priv fn bl_validate_plans(
 }
 
 /// Merge contiguous 4-byte (`u32`) and 8-byte (`u64`) little-endian byte-load `BitOr` trees into
-/// `LoadLe { bounds: .Proved }`. Validates every rewrite through [[check_bir_rewrite_vm]] and rolls
-/// back unchanged on any refusal.
+/// `LoadLe { bounds: .Proved }`. Validates rewrites through [[check_bir_rewrite_vm]] and retains
+/// only validated rewrites (on `.VerifierFailed` with `2..=BL_FALLBACK_MAX_PLANS` plans,
+/// [[bl_validate_plans]] retries plans individually and keeps the re-validated subset), restoring
+/// the original function if validation ultimately fails.
 priv fn quick_opt_byte_load_merge_vm(
     m: compiler.BirModule,
     mut vm: blood.prove.VerifiedModule,
